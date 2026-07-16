@@ -1,0 +1,144 @@
+import logging
+import asyncio
+import aiohttp
+from aiogram import Bot, Dispatcher, types, F
+from aiogram.filters import Command
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+
+# --- Конфигурация ---
+API_GROSH = "bhp_c5c1d8fcaca00b071a99aea8830fa9248aee950ce1b46721"
+TOKEN_TG = "8245103494:AAGsSUPjDHDDVLqUu6p2rZi40mATmQrBWtg"
+ADMIN_ID = 5356400377
+GROSH_API_URL = "https://pay.grosh.me/api/payments"
+
+# --- Настройка бота ---
+bot = Bot(token=TOKEN_TG)
+dp = Dispatcher()
+
+# --- Состояния для создания счета ---
+class CreateInvoice(StatesGroup):
+    amount = State()
+
+# --- Вспомогательная функция для запроса к Grosh ---
+async def create_grosh_payment(amount: float, label: str = None, payload: str = None):
+    """Создает платеж через API Grosh и возвращает paymentId и ссылки."""
+    headers = {
+        "Authorization": f"Bearer {API_GROSH}",
+        "Content-Type": "application/json"
+    }
+    data = {
+        "amount": amount,
+        "label": label or f"Счет на {amount} USD",
+        "payload": payload or f"order_{int(amount)}"
+    }
+    
+    async with aiohttp.ClientSession() as session:
+        try:
+            async with session.post(GROSH_API_URL, headers=headers, json=data) as resp:
+                if resp.status == 201:
+                    return await resp.json()
+                else:
+                    error_text = await resp.text()
+                    logging.error(f"Ошибка Grosh API: {resp.status} - {error_text}")
+                    return {"error": f"Ошибка API: {resp.status}"}
+        except Exception as e:
+            logging.error(f"Исключение при запросе к Grosh: {e}")
+            return {"error": f"Сетевая ошибка: {e}"}
+
+# --- Обработчики команд ---
+
+# Команда /start
+@dp.message(Command("start"))
+async def start_command(message: types.Message):
+    await message.answer(
+        "👋 Привет! Я бот для приема платежей через Grosh.\n"
+        "Администратор может создать счет командой /new_invoice."
+    )
+
+# Команда /new_invoice (только для админа)
+@dp.message(Command("new_invoice"))
+async def new_invoice_command(message: types.Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("⛔ У вас нет прав для создания счетов.")
+        return
+    
+    await message.answer("💰 Введите сумму в USD для нового счета (например: 10.50):")
+    await state.set_state(CreateInvoice.amount)
+
+# Обработка ввода суммы
+@dp.message(CreateInvoice.amount)
+async def process_invoice_amount(message: types.Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("⛔ У вас нет прав.")
+        await state.clear()
+        return
+    
+    try:
+        amount = float(message.text.replace(",", "."))
+        if amount <= 0:
+            await message.answer("⚠️ Сумма должна быть больше 0. Попробуйте снова.")
+            return
+        if amount > 3000:
+            await message.answer("⚠️ Максимальная сумма — 3000 USD. Попробуйте снова.")
+            return
+    except ValueError:
+        await message.answer("❌ Пожалуйста, введите корректное число (например: 15.75).")
+        return
+    
+    # Создаем платеж в Grosh
+    await message.answer(f"⏳ Создаю счет на {amount} USD...")
+    result = await create_grosh_payment(amount)
+    
+    if "error" in result:
+        await message.answer(f"❌ Не удалось создать счет: {result['error']}")
+        await state.clear()
+        return
+    
+    payment_id = result.get("paymentId")
+    url = result.get("url")
+    website_url = result.get("websiteUrl")
+    expires_at = result.get("expiresAt")
+    
+    # Формируем клавиатуру со ссылками
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="💳 Оплатить в Telegram", url=url)],
+            [InlineKeyboardButton(text="🌐 Оплатить в браузере", url=website_url)],
+        ]
+    )
+    
+    # Отправляем информацию админу
+    await message.answer(
+        f"✅ Счет создан!\n"
+        f"🆔 ID платежа: <code>{payment_id}</code>\n"
+        f"💰 Сумма: {amount} USD\n"
+        f"⏳ Действителен до: {expires_at}\n",
+        reply_markup=keyboard,
+        parse_mode="HTML"
+    )
+    
+    # Отправляем ссылку пользователю (можно заменить на рассылку)
+    await message.answer(
+        f"🔗 Ссылка для оплаты:\n{url}\n\n"
+        f"Или оплатите через браузер:\n{website_url}"
+    )
+    
+    await state.clear()
+
+# Обработка любых других сообщений
+@dp.message()
+async def echo_message(message: types.Message):
+    await message.answer(
+        "Используйте команду /new_invoice (только для администратора) для создания счета."
+    )
+
+# --- Запуск бота ---
+async def main():
+    logging.basicConfig(level=logging.INFO)
+    print("Бот запущен...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
