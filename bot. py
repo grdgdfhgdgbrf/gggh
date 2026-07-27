@@ -9,7 +9,7 @@ from aiogram.fsm.state import State, StatesGroup
 
 # --- Конфигурация ---
 API_GROSH = "bhp_c5c1d8fcaca00b071a99aea8830fa9248aee950ce1b46721"
-TOKEN_TG = "8245103494:AAGsSUPjDHDDVLqUu6p2rZi40mATmQrBWtg"
+TOKEN_TG = "8359617420:AAHvshdU4c5Vg_4lSskQ9mK1DcdzLDsimLY"
 ADMIN_ID = 5356400377
 GROSH_API_URL = "https://pay.grosh.me/api/payments"
 
